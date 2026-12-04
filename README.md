@@ -4,7 +4,9 @@
 
 `Undo And Restart` is a Slay the Spire 2 C# mod that adds undo, redo, floor restart, and an action history tab for combat.
 
-The current source targets STS2 `0.114.0` only. Older game versions must use a matching historical mod release.
+One release supports both game branches. The mod folder holds a small loader (`UndoAndRestart.dll`) and two full builds: `UndoAndRestart.Beta.dll` for the beta branch (game `0.113` and later, built from this branch) and `UndoAndRestart.Main.dll` for the main branch (game `0.111`, built from the `release-0.111` branch). The loader reads the game version and loads only the matching build.
+
+Manual install: extract the release zip into the game's `mods` folder, so that the files end up in `mods/UndoAndRestart/`.
 
 Mod versions follow `<game version>.<mod patch number>`. The first release for
 STS2 `0.114.0` is `0.114.0.1`; additional mod-only fixes increment the final
@@ -34,7 +36,6 @@ For <latest beta version> -> <matching GitHub release download URL>
 - An optional mod setting adds mouse side button controls alongside the keyboard hotkeys (`M4`: undo, `M5`: redo).
 - On-screen undo and redo buttons in the style of the end-turn button sit beside the energy orb, for touch screens and players without a keyboard. They are on by default, can be dragged anywhere, and can be reset or turned off in the mod settings.
 - With the same setting, a Restart Floor button in the end-turn button style sits in the top bar, left of the top-right icons. A click asks for confirmation; holding it lets you slide it along the top bar.
-- The pause menu has a Restart Floor entry above Abandon Run.
 - Used cards and potions can be viewed in a grid-based action history tab during combat.
 - Clicking an item in the action history tab restores the corresponding snapshot.
 - Card-selection screens can optionally be stored as undo/redo checkpoints. The option is enabled by default.
@@ -59,12 +60,16 @@ This mod is distributed with `affects_gameplay=false`. Players should still be a
 
 ```text
 Undo.csproj
+Loader/
 UndoAndRestart.json
 UndoAndRestartCode/
+tools/package_release.py
 docs/
 ```
 
-- `Undo.csproj`: C# project file and STS2 runtime DLL references.
+- `Undo.csproj`: C# project file and STS2 runtime DLL references. Builds `UndoAndRestart.Beta.dll`.
+- `Loader/`: the `UndoAndRestart.dll` the game loads; it picks the build for the running game.
+- `tools/package_release.py`: assembles the mod folder and release zip from the loader and both builds.
 - `UndoAndRestart.json`: STS2 mod manifest.
 - `UndoAndRestartCode/`: mod source code.
 - `docs/ARCHITECTURE.en.md`: snapshot engine and flow documentation.
@@ -78,7 +83,9 @@ The broad refactoring pass, code specifications, and README were drafted with Co
 
 `Undo And Restart`는 Slay the Spire 2 전투 중 되돌리기, 다시 실행, 층 다시 시작, 사용 기록 탭을 추가하는 C# 모드입니다.
 
-현재 소스는 STS2 `0.114.0`만 지원합니다. 이전 게임 버전에서는 해당 버전에 맞는 과거 모드 릴리스를 사용해야 합니다.
+하나의 릴리스가 두 게임 브랜치를 모두 지원합니다. 모드 폴더에는 작은 로더(`UndoAndRestart.dll`)와 전체 빌드 두 개가 들어 있습니다. `UndoAndRestart.Beta.dll`은 베타 브랜치(게임 `0.113` 이상, 이 브랜치에서 빌드)용이고, `UndoAndRestart.Main.dll`은 정식 브랜치(게임 `0.111`, `release-0.111` 브랜치에서 빌드)용입니다. 로더가 게임 버전을 읽고 맞는 빌드 하나만 불러옵니다.
+
+수동 설치: 릴리스 zip을 게임의 `mods` 폴더에 풀면 `mods/UndoAndRestart/` 안에 파일이 들어갑니다.
 
 모드 버전은 `<게임 버전>.<모드 패치 번호>` 형식을 사용합니다. STS2
 `0.114.0`의 첫 배포 버전은 `0.114.0.1`이며, 게임 버전이 그대로인 상태에서
@@ -109,7 +116,6 @@ For <최신 beta 버전> -> <해당 GitHub 릴리스 다운로드 URL>
 - 모드 설정에서 키보드 단축키와 함께 사용할 마우스 옆 버튼 조작을 선택적으로 추가할 수 있습니다(`M4`: 되돌리기, `M5`: 다시 실행).
 - 터치 화면이나 키보드 없이 플레이하는 경우를 위해 에너지 옆에 턴 종료 버튼 모양의 되돌리기 / 다시 실행 화면 버튼이 표시됩니다. 기본값은 켜짐이며, 드래그로 옮길 수 있고 모드 설정에서 위치 초기화나 끄기를 할 수 있습니다.
 - 같은 설정으로 상단바의 우상단 아이콘 왼쪽에 턴 종료 버튼 모양의 층 다시 시작 버튼이 표시됩니다. 누르면 확인 창이 뜨고, 길게 누르면 상단바를 따라 옮길 수 있습니다.
-- 일시정지(ESC) 메뉴의 포기 버튼 위에 층 다시 시작 항목이 있습니다.
 - 전투 중 사용한 카드와 포션을 격자형 사용 기록 탭으로 볼 수 있습니다.
 - 사용 기록 탭에서 특정 항목을 클릭하면 해당 스냅샷으로 이동합니다.
 - 카드 선택창을 선택적으로 undo/redo 체크포인트에 포함할 수 있으며 기본값은 켜짐입니다.
@@ -134,12 +140,16 @@ For <최신 beta 버전> -> <해당 GitHub 릴리스 다운로드 URL>
 
 ```text
 Undo.csproj
+Loader/
 UndoAndRestart.json
 UndoAndRestartCode/
+tools/package_release.py
 docs/
 ```
 
-- `Undo.csproj`: C# 프로젝트와 STS2 런타임 DLL 참조를 정의합니다.
+- `Undo.csproj`: C# 프로젝트와 STS2 런타임 DLL 참조를 정의합니다. `UndoAndRestart.Beta.dll`을 빌드합니다.
+- `Loader/`: 게임이 불러오는 `UndoAndRestart.dll`입니다. 실행 중인 게임에 맞는 빌드를 고릅니다.
+- `tools/package_release.py`: 로더와 두 빌드로 모드 폴더와 릴리스 zip을 만듭니다.
 - `UndoAndRestart.json`: STS2 모드 매니페스트입니다.
 - `UndoAndRestartCode/`: 실제 모드 소스입니다.
 - `docs/ARCHITECTURE.md`: 스냅샷 엔진과 주요 흐름 설명입니다.

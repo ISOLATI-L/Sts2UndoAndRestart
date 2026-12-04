@@ -3,7 +3,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>true</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>UndoAndRestart</AssemblyName>
+    <!-- The game loads Loader/ (UndoAndRestart.dll), which loads this build on game 0.113+. -->
+    <AssemblyName>UndoAndRestart.Beta</AssemblyName>
     <RootNamespace>UndoAndRestartCode</RootNamespace>
     <Sts2InstallDir Condition="'$(Sts2InstallDir)' == '' and '$(STS2_INSTALL_DIR)' != ''">$(STS2_INSTALL_DIR)</Sts2InstallDir>
     <Sts2InstallDir Condition="'$(Sts2InstallDir)' == ''">D:\Games\Steam\steamapps\common\Slay the Spire 2</Sts2InstallDir>
@@ -26,6 +27,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="Loader/**" />
+    <None Remove="Loader/**" />
     <EmbeddedResource Include="assets\*.png" LogicalName="UndoAndRestart.%(Filename)%(Extension)" />
     <Content Include="language\**\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -37,7 +40,10 @@
       <LocalModDir>$(Sts2InstallDir)\mods\UndoAndRestart</LocalModDir>
     </PropertyGroup>
     <MakeDir Directories="$(LocalModDir)\language" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(LocalModDir)" SkipUnchangedFiles="true" />
+    <MSBuild Projects="Loader\UndoAndRestart.Loader.csproj" Properties="Configuration=$(Configuration);Sts2InstallDir=$(Sts2InstallDir)" Targets="Build">
+      <Output TaskParameter="TargetOutputs" ItemName="LoaderAssembly" />
+    </MSBuild>
+    <Copy SourceFiles="$(TargetPath);@(LoaderAssembly)" DestinationFolder="$(LocalModDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\UndoAndRestart.json" DestinationFolder="$(LocalModDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(Content)" DestinationFolder="$(LocalModDir)\language" SkipUnchangedFiles="true" />
   </Target>

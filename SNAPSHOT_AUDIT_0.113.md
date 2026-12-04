@@ -116,3 +116,9 @@ restart and multiplayer blocking.
 - 35 headless scenarios plus two new seeded random sessions over the Fool
   card pool (`fuzz-fool-1`, `fuzz-fool-2`, with Twin Shot, Optimism, Growth,
   Arrow Stab and Quietus among the drawn cards) pass on 0.114.0.
+
+- Mod 0.114.0.2 ships one mod folder for both game branches: the loader
+  (`UndoAndRestart.dll`) loads `UndoAndRestart.Beta.dll` on game 0.113+ and
+  `UndoAndRestart.Main.dll` (branch `release-0.111`) on older games. 37 headless
+  scenarios pass through the loader on 0.114.0; on the saved 0.111.0 game the
+  loader picks the Main build and it initializes without errors.
