@@ -398,6 +398,11 @@ internal sealed class ObjectGraphSnapshot
                value is Creature ||
                value is CombatState ||
                value is RunState ||
+               // MonsterModel keeps the run's RNG set by reference; a clone would give each
+               // restored monster its own MonsterAi stream. RunStateSnapshot restores the
+               // set's values in place.
+               value is RunRngSet ||
+               value is PlayerRngSet ||
                value is CardPile ||
                // 0.113 Fool arrows: the same slot objects are shared by the player
                // and ImpaledPower; cloning them split that identity on every restore.

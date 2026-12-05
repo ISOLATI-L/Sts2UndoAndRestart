@@ -122,3 +122,11 @@ restart and multiplayer blocking.
   `UndoAndRestart.Main.dll` (branch `release-0.111`) on older games. 37 headless
   scenarios pass through the loader on 0.114.0; on the saved 0.111.0 game the
   loader picks the Main build and it initializes without errors.
+
+- Mod 0.114.0.3: `MonsterModel` keeps the run RNG set (`_runRng`) by reference,
+  and the object-graph snapshot cloned it, so after any restore each enemy rolled
+  moves from its own copy of `MonsterAi` and intents drifted from a run without
+  the undo (player report: potion undo, Exoskeletons, turn 4). `RunRngSet` and
+  `PlayerRngSet` are now kept as references. `potion-rng-1/2` replay four turns
+  after six potion undos against a clean F5 reload; `potion-hidden` checks the
+  shared RNG set. Controller buttons for Undo / Redo / Restart: `controller-bindings`.
