@@ -18,22 +18,20 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Combat;
-using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Orbs;
 using MegaCrit.Sts2.Core.Nodes.Potions;
 using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
-using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
-using MegaCrit.Sts2.Core.Saves.Runs;
 
 namespace UndoAndRestartCode;
 
 internal sealed class CombatSnapshot
 {
+    private readonly ObjectGraphSnapshot.SnapshotContext _context;
     private readonly CombatState _state;
     private readonly int _roundNumber;
     private readonly CombatSide _currentSide;
@@ -52,7 +50,6 @@ internal sealed class CombatSnapshot
     private readonly List<CardModel> _snapshotCards;
     private readonly Dictionary<Creature, CreatureState> _creatures;
     private readonly Dictionary<Player, PlayerState> _players;
-    private readonly Dictionary<AbstractModel, ObjectGraphSnapshot> _models = new();
     private readonly List<CombatHistoryEntry> _historyEntries;
     private readonly RunStateSnapshot _runState;
     private readonly RunHistorySnapshot _runHistory;
@@ -66,6 +63,7 @@ internal sealed class CombatSnapshot
 
     private CombatSnapshot(CombatState state, string reason)
     {
+        _context = new ObjectGraphSnapshot.SnapshotContext();
         _state = state;
         Reason = reason;
         _roundNumber = state.RoundNumber;
@@ -85,62 +83,60 @@ internal sealed class CombatSnapshot
         NormalizePermanentDeckCardRegistrations(state, players);
         _allCards = ReflectionUtil.GetRequiredField<List<CardModel>>(state, "_allCards").ToList();
         _creatures = _allies.Concat(_enemies).Concat(_escapedCreatures).Distinct().ToDictionary(creature => creature, CreatureState.Capture);
-        _players = players.ToDictionary(player => player, PlayerState.Capture);
+        _players = players.ToDictionary(player => player, player => PlayerState.Capture(player, _context));
         _snapshotCards = _allCards
             .Concat(_players.Values.SelectMany(player => player.AllPileCards))
             .Distinct()
             .ToList();
         // 플레이어 조작 가능 경계에서는 히스토리가 더 이상 변경되지 않음. 매 카드마다 전체 히스토리 복제할 필요 없음.
         _historyEntries = CombatManager.Instance.History.Entries.ToList();
-        _runState = RunStateSnapshot.Capture((RunState)state.RunState);
-        _runHistory = RunHistorySnapshot.Capture((RunState)state.RunState);
+        _runState = RunStateSnapshot.Capture((RunState)state.RunState, _context);
+        _runHistory = RunHistorySnapshot.Capture((RunState)state.RunState, _context);
         _visuals = CombatVisualSnapshot.Capture(_allies.Concat(_enemies));
 
         foreach (Creature creature in _creatures.Keys)
         {
-            CaptureModel(creature.Monster);
+            _context.Capture(creature.Monster);
             foreach (PowerModel power in creature.Powers)
             {
-                CaptureModel(power);
+                _context.Capture(power);
             }
         }
 
-        CaptureModel(state.Encounter);
+        _context.Capture(state.Encounter);
         foreach (ModifierModel modifier in state.Modifiers)
         {
-            CaptureModel(modifier);
+            _context.Capture(modifier);
         }
 
         foreach (BadgeModel badge in state.BadgeModels)
         {
-            CaptureModel(badge);
+            _context.Capture(badge);
         }
 
         foreach (CardModel card in _snapshotCards)
         {
-            CaptureModel(card);
-            CaptureModel(card.Enchantment);
-            CaptureModel(card.Affliction);
+            _context.Capture(card);
         }
 
         foreach (PlayerState playerState in _players.Values)
         {
             foreach (PotionModel? potion in playerState.Potions)
             {
-                CaptureModel(potion);
+                _context.Capture(potion);
             }
 
             foreach (RelicModel relic in playerState.Relics)
             {
-                CaptureModel(relic);
+                _context.Capture(relic);
             }
 
             foreach (OrbModel orb in playerState.Orbs)
             {
-                CaptureModel(orb);
+                _context.Capture(orb);
             }
         }
-
+        _context.ClearCache();
     }
 
     public static CombatSnapshot Capture(CombatState state, string reason)
@@ -233,9 +229,10 @@ internal sealed class CombatSnapshot
         // unsubscribes from the correct power instances.  SyncCreatureNodes creates a
         // clean projection after all model state has been restored.
         CreaturePresentationLifecycle.PrepareForRestore();
+        _context.ClearCache();
         RestoreCreatures();
-        _runState.Restore();
-        RestoreModels();
+        _runState.Restore(_context);
+        _context.Restore();
         RestoreCombatFields();
         RestorePlayers();
         RestoreCards();
@@ -244,6 +241,7 @@ internal sealed class CombatSnapshot
         RestoreCardRuntimeStates();
         ClearTransientRelicActivationStates();
         await RestoreUiAsync(cancellationToken);
+        _context.ClearCache();
     }
 
     private static void EnsureActionRuntimeIdle()
@@ -253,42 +251,6 @@ internal sealed class CombatSnapshot
         {
             throw new InvalidOperationException(
                 "Snapshot restore attempted while the action runtime still owned work.");
-        }
-    }
-
-    private void CaptureModel(AbstractModel? model)
-    {
-        if (model == null)
-        {
-            return;
-        }
-
-        Queue<AbstractModel> pendingModels = new();
-        pendingModels.Enqueue(model);
-        while (pendingModels.Count > 0)
-        {
-            AbstractModel currentModel = pendingModels.Dequeue();
-            if (_models.ContainsKey(currentModel))
-            {
-                continue;
-            }
-
-            _models[currentModel] = ObjectGraphSnapshot.Capture(currentModel);
-            foreach (AbstractModel referencedModel in ObjectGraphSnapshot.FindReferencedModels(currentModel))
-            {
-                if (!_models.ContainsKey(referencedModel))
-                {
-                    pendingModels.Enqueue(referencedModel);
-                }
-            }
-        }
-    }
-
-    private void RestoreModels()
-    {
-        foreach ((AbstractModel model, ObjectGraphSnapshot snapshot) in _models)
-        {
-            snapshot.Restore(model);
         }
     }
 
@@ -405,7 +367,7 @@ internal sealed class CombatSnapshot
 
     private void RestoreRunHistory()
     {
-        _runHistory.Restore();
+        _runHistory.Restore(_context);
     }
 
     private async Task RestoreUiAsync(CancellationToken cancellationToken)
@@ -1888,9 +1850,6 @@ internal sealed class CombatSnapshot
         private readonly int _maxEnergy;
         private readonly int _baseOrbSlotCount;
         private readonly bool _canUseOrRemovePotions;
-        private readonly ObjectGraphSnapshot _extraFields;
-        private readonly ObjectGraphSnapshot _playerOdds;
-        private readonly ObjectGraphSnapshot _relicGrabBag;
         private readonly List<ModelId> _discoveredCards;
         private readonly List<ModelId> _discoveredRelics;
         private readonly List<ModelId> _discoveredPotions;
@@ -1907,7 +1866,7 @@ internal sealed class CombatSnapshot
         public IEnumerable<CardModel> AllPileCards => _piles.Values.SelectMany(cards => cards);
         public IReadOnlyList<CardModel> PlayPile => _piles.TryGetValue(PileType.Play, out List<CardModel>? cards) ? cards : Array.Empty<CardModel>();
 
-        private PlayerState(Player player)
+        private PlayerState(Player player, ObjectGraphSnapshot.SnapshotContext context)
         {
             _player = player;
             _rng = player.PlayerRng.ToSerializable();
@@ -1922,9 +1881,9 @@ internal sealed class CombatSnapshot
             _maxEnergy = player.MaxEnergy;
             _baseOrbSlotCount = player.BaseOrbSlotCount;
             _canUseOrRemovePotions = player.CanUseOrRemovePotions;
-            _extraFields = ObjectGraphSnapshot.Capture(player.ExtraFields);
-            _playerOdds = ObjectGraphSnapshot.Capture(player.PlayerOdds);
-            _relicGrabBag = ObjectGraphSnapshot.Capture(player.RelicGrabBag);
+            context.Capture(player.ExtraFields);
+            context.Capture(player.PlayerOdds);
+            context.Capture(player.RelicGrabBag);
             _discoveredCards = player.DiscoveredCards.ToList();
             _discoveredRelics = player.DiscoveredRelics.ToList();
             _discoveredPotions = player.DiscoveredPotions.ToList();
@@ -1938,9 +1897,9 @@ internal sealed class CombatSnapshot
             _piles = player.Piles.ToDictionary(pile => pile.Type, pile => pile.Cards.ToList());
         }
 
-        public static PlayerState Capture(Player player)
+        public static PlayerState Capture(Player player, ObjectGraphSnapshot.SnapshotContext context)
         {
-            return new PlayerState(player);
+            return new PlayerState(player, context);
         }
 
         public void Restore(Player player)
@@ -1951,9 +1910,6 @@ internal sealed class CombatSnapshot
             player.MaxEnergy = _maxEnergy;
             player.BaseOrbSlotCount = _baseOrbSlotCount;
             player.CanUseOrRemovePotions = _canUseOrRemovePotions;
-            _extraFields.Restore(player.ExtraFields);
-            _playerOdds.Restore(player.PlayerOdds);
-            _relicGrabBag.Restore(player.RelicGrabBag);
             ReflectionUtil.ReplaceList(player.DiscoveredCards, _discoveredCards);
             ReflectionUtil.ReplaceList(player.DiscoveredRelics, _discoveredRelics);
             ReflectionUtil.ReplaceList(player.DiscoveredPotions, _discoveredPotions);

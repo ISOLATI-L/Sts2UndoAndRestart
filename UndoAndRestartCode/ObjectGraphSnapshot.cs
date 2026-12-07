@@ -15,6 +15,53 @@ namespace UndoAndRestartCode;
 
 internal sealed class ObjectGraphSnapshot
 {
+    internal sealed class SnapshotContext()
+    {
+        public bool Captured { get; private set; } = false;
+        public readonly Dictionary<object, object> Visited = new(ReferenceEqualityComparer.Instance);
+        public readonly Dictionary<object, ObjectGraphSnapshot> ObjectGraphs = new(ReferenceEqualityComparer.Instance);
+
+        public ObjectGraphSnapshot? Capture(object? root)
+        {
+            if (Captured)
+            {
+                throw new InvalidOperationException($"Try to capture {root?.GetType().Name} after clearing capture cache.");
+            }
+            if (root == null)
+            {
+                return null;
+            }
+            if (ObjectGraphs.TryGetValue(root, out ObjectGraphSnapshot? objectGraph))
+            {
+                return objectGraph;
+            }
+            return new ObjectGraphSnapshot(root, this);
+        }
+
+        public void Restore()
+        {
+            if (!Captured)
+            {
+                throw new InvalidOperationException("Try to restore before clearing capture cache.");
+            }
+            foreach (KeyValuePair<object, ObjectGraphSnapshot> keyValuePair in ObjectGraphs)
+            {
+                keyValuePair.Value.Restore(keyValuePair.Key, this);
+            }
+        }
+
+        public void ClearCache()
+        {
+            Captured = true;
+            Visited.Clear();
+        }
+
+        public T? CloneValue<T>(T? value, object? owner = null)
+        {
+            return (T?)Clone(value, owner, this);
+        }
+    }
+
     private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private static readonly MethodInfo MemberwiseCloneMethod =
         typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -22,26 +69,21 @@ internal sealed class ObjectGraphSnapshot
     // list (already filtered) and the collection classification so reflection
     // metadata is resolved once per type instead of once per object.
     private static readonly Dictionary<Type, FieldInfo[]> FieldCache = new();
-    private static readonly Dictionary<Type, bool> CollectionTypeCache = new();
+    private static readonly Dictionary<Type, bool> AtomicTypeCache = new();
     private readonly object _root;
     private readonly Dictionary<FieldInfo, object?> _values = new();
 
-    private ObjectGraphSnapshot(object root)
+    private ObjectGraphSnapshot(object root, SnapshotContext context)
     {
         _root = root;
-        Dictionary<object, object> visited = new(ReferenceEqualityComparer.Instance);
+        context.ObjectGraphs[root] = this;
         foreach (FieldInfo field in SnapshotFields(root.GetType()))
         {
-            _values[field] = Clone(field.GetValue(root), root, visited);
+            _values[field] = Clone(field.GetValue(root), root, context);
         }
     }
 
-    public static ObjectGraphSnapshot Capture(object root)
-    {
-        return new ObjectGraphSnapshot(root);
-    }
-
-    public void Restore(object root)
+    private void Restore(object root, SnapshotContext context)
     {
         if (!ReferenceEquals(root, _root))
         {
@@ -49,7 +91,6 @@ internal sealed class ObjectGraphSnapshot
                 $"Snapshot root changed from {_root.GetType().Name} to {root.GetType().Name}.");
         }
 
-        Dictionary<object, object> visited = new(ReferenceEqualityComparer.Instance);
         foreach ((FieldInfo field, object? captured) in _values)
         {
             object? current = field.GetValue(root);
@@ -58,14 +99,14 @@ internal sealed class ObjectGraphSnapshot
                 continue;
             }
 
-            if (field.IsInitOnly && TryRestoreContainer(current, captured, root, visited))
+            if (field.IsInitOnly && TryRestoreContainer(current, captured, root, context))
             {
                 continue;
             }
 
             try
             {
-                field.SetValue(root, Clone(captured, root, visited));
+                field.SetValue(root, Clone(captured, root, context));
             }
             catch (Exception ex)
             {
@@ -76,94 +117,10 @@ internal sealed class ObjectGraphSnapshot
         }
     }
 
-    public static object? CloneValue(object? value, object? owner = null)
-    {
-        return Clone(value, owner, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
-    }
-
-    public static IReadOnlyCollection<AbstractModel> FindReferencedModels(object root)
-    {
-        HashSet<AbstractModel> models = new(ReferenceEqualityComparer.Instance);
-        HashSet<object> visited = new(ReferenceEqualityComparer.Instance);
-        Stack<object?> pending = new(
-            SnapshotFields(root.GetType())
-                .Select(field => field.GetValue(root)));
-
-        while (pending.Count > 0)
-        {
-            object? value = pending.Pop();
-            if (value == null)
-            {
-                continue;
-            }
-
-            if (value is AbstractModel model)
-            {
-                if (model.IsMutable)
-                {
-                    models.Add(model);
-                }
-
-                continue;
-            }
-
-            Type type = value.GetType();
-            if (IsAtomic(type) || IsIdentity(value) || ShouldPreserveReference(value) || !visited.Add(value))
-            {
-                continue;
-            }
-
-            if (value is IDictionary dictionary)
-            {
-                foreach (DictionaryEntry entry in dictionary)
-                {
-                    pending.Push(entry.Key);
-                    pending.Push(entry.Value);
-                }
-
-                continue;
-            }
-
-            if (value is IEnumerable enumerable && IsCollectionType(type))
-            {
-                foreach (object? item in enumerable)
-                {
-                    pending.Push(item);
-                }
-
-                continue;
-            }
-
-            foreach (FieldInfo field in SnapshotFields(type))
-            {
-                pending.Push(field.GetValue(value));
-            }
-        }
-
-        return models;
-    }
-
-    private static bool IsCollectionType(Type type)
-    {
-        if (CollectionTypeCache.TryGetValue(type, out bool cached))
-        {
-            return cached;
-        }
-
-        bool isCollection = type.IsArray ||
-                            typeof(IList).IsAssignableFrom(type) ||
-                            type.GetInterfaces().Any(interfaceType =>
-                                interfaceType.IsGenericType &&
-                                (interfaceType.GetGenericTypeDefinition() == typeof(ICollection<>) ||
-                                 interfaceType.GetGenericTypeDefinition() == typeof(IReadOnlyCollection<>)));
-        CollectionTypeCache[type] = isCollection;
-        return isCollection;
-    }
-
     private static object? Clone(
         object? value,
         object? owner,
-        Dictionary<object, object> visited)
+        SnapshotContext context)
     {
         if (value == null)
         {
@@ -176,7 +133,30 @@ internal sealed class ObjectGraphSnapshot
             return value;
         }
 
-        if (visited.TryGetValue(value, out object? existing))
+        if (ShouldCaptureAsObjectGraph(value))
+        {
+#if DEBUG
+            if (!context.ObjectGraphs.ContainsKey(value))
+            {
+                if (context.Captured)
+                {
+                    MainFile.Logger.Warn($"{type.FullName} should have be captured as ObjectGraph but didn't.");
+                }
+                else
+                {
+                    context.Capture(value);
+                }
+            }
+#else
+            if (!context.Captured && !context.ObjectGraphs.ContainsKey(value))
+            {
+                context.Capture(value);
+            }
+#endif
+            return value;
+        }
+
+        if (context.Visited.TryGetValue(value, out object? existing))
         {
             return existing;
         }
@@ -184,28 +164,32 @@ internal sealed class ObjectGraphSnapshot
         if (value is Rng rng)
         {
             Rng clone = new(rng.ToSerializable());
-            visited[rng] = clone;
+            context.Visited[rng] = clone;
             return clone;
         }
 
         if (value is CardEnergyCost energyCost && owner is CardModel card)
         {
-            return energyCost.Clone(card);
+            CardEnergyCost clone = energyCost.Clone(card);
+            context.Visited[energyCost] = clone;
+            return clone;
         }
 
         if (value is DynamicVarSet vars && owner is AbstractModel model)
         {
-            return vars.Clone(model);
+            DynamicVarSet clone = vars.Clone(model);
+            context.Visited[vars] = clone;
+            return clone;
         }
 
         if (type.IsArray)
         {
             Array source = (Array)value;
             Array copy = Array.CreateInstance(type.GetElementType()!, source.Length);
-            visited[value] = copy;
+            context.Visited[value] = copy;
             for (int i = 0; i < source.Length; i++)
             {
-                copy.SetValue(Clone(source.GetValue(i), owner, visited), i);
+                copy.SetValue(Clone(source.GetValue(i), owner, context), i);
             }
 
             return copy;
@@ -214,16 +198,16 @@ internal sealed class ObjectGraphSnapshot
         if (value is IDictionary dictionary)
         {
             IDictionary copy = CreateDictionary(type);
-            visited[value] = copy;
+            context.Visited[value] = copy;
             foreach (DictionaryEntry entry in dictionary)
             {
-                copy.Add(Clone(entry.Key, owner, visited)!, Clone(entry.Value, owner, visited));
+                copy.Add(Clone(entry.Key, owner, context)!, Clone(entry.Value, owner, context));
             }
 
             return copy;
         }
 
-        if (TryCloneSet(value, type, owner, visited, out object? setCopy))
+        if (TryCloneSet(value, type, owner, context, out object? setCopy))
         {
             return setCopy;
         }
@@ -231,30 +215,30 @@ internal sealed class ObjectGraphSnapshot
         if (value is IList list)
         {
             IList copy = CreateList(type);
-            visited[value] = copy;
+            context.Visited[value] = copy;
             foreach (object? item in list)
             {
-                copy.Add(Clone(item, owner, visited));
+                copy.Add(Clone(item, owner, context));
             }
 
             return copy;
         }
 
-        return CloneObjectByFields(value, owner, visited);
+        return CloneObjectByFields(value, owner, context);
     }
 
     private static object CloneObjectByFields(
         object value,
         object? owner,
-        Dictionary<object, object> visited)
+        SnapshotContext context)
     {
         Type type = value.GetType();
         object clone = MemberwiseCloneMethod.Invoke(value, null)!;
-        visited[value] = clone;
+        context.Visited[value] = clone;
         foreach (FieldInfo field in SnapshotFields(type))
         {
             object? child = field.GetValue(value);
-            object? childClone = Clone(child, owner, visited);
+            object? childClone = Clone(child, owner, context);
             if (ReferenceEquals(child, childClone))
             {
                 continue;
@@ -267,7 +251,7 @@ internal sealed class ObjectGraphSnapshot
             catch (Exception ex)
             {
                 object? cloneChild = field.GetValue(clone);
-                if (!TryRestoreContainer(cloneChild, childClone, owner, visited))
+                if (!TryRestoreContainer(cloneChild, childClone, owner, context))
                 {
                     throw new InvalidOperationException(
                         $"Snapshot clone failed: {type.FullName}.{field.Name}.",
@@ -283,7 +267,7 @@ internal sealed class ObjectGraphSnapshot
         object? destination,
         object? source,
         object? owner,
-        Dictionary<object, object> visited)
+        SnapshotContext context)
     {
         if (destination == null || source == null)
         {
@@ -297,8 +281,8 @@ internal sealed class ObjectGraphSnapshot
             foreach (DictionaryEntry entry in sourceDictionary)
             {
                 destinationDictionary.Add(
-                    Clone(entry.Key, owner, visited)!,
-                    Clone(entry.Value, owner, visited));
+                    Clone(entry.Key, owner, context)!,
+                    Clone(entry.Value, owner, context));
             }
 
             return true;
@@ -309,7 +293,7 @@ internal sealed class ObjectGraphSnapshot
             destinationList.Clear();
             foreach (object? item in sourceList)
             {
-                destinationList.Add(Clone(item, owner, visited));
+                destinationList.Add(Clone(item, owner, context));
             }
 
             return true;
@@ -324,7 +308,7 @@ internal sealed class ObjectGraphSnapshot
             MethodInfo add = destinationType.GetMethod("Add")!;
             foreach (object? item in (IEnumerable)source)
             {
-                add.Invoke(destination, new[] { Clone(item, owner, visited) });
+                add.Invoke(destination, new[] { Clone(item, owner, context) });
             }
 
             return true;
@@ -333,6 +317,7 @@ internal sealed class ObjectGraphSnapshot
         if (!IsAtomic(destinationType) &&
             !IsIdentity(destination) &&
             !ShouldPreserveReference(destination) &&
+            !ShouldCaptureAsObjectGraph(destination) &&
             destinationType == source.GetType())
         {
             foreach (FieldInfo field in SnapshotFields(destinationType))
@@ -345,18 +330,18 @@ internal sealed class ObjectGraphSnapshot
                 }
 
                 if (field.IsInitOnly &&
-                    TryRestoreContainer(destinationValue, sourceValue, owner, visited))
+                    TryRestoreContainer(destinationValue, sourceValue, owner, context))
                 {
                     continue;
                 }
 
                 try
                 {
-                    field.SetValue(destination, Clone(sourceValue, owner, visited));
+                    field.SetValue(destination, Clone(sourceValue, owner, context));
                 }
                 catch (Exception ex)
                 {
-                    if (!TryRestoreContainer(destinationValue, sourceValue, owner, visited))
+                    if (!TryRestoreContainer(destinationValue, sourceValue, owner, context))
                     {
                         throw new InvalidOperationException(
                             $"Snapshot container restore failed: {destinationType.FullName}.{field.Name}.",
@@ -373,27 +358,35 @@ internal sealed class ObjectGraphSnapshot
 
     private static bool IsAtomic(Type type)
     {
-        return type.IsPrimitive ||
-               type.IsEnum ||
-               type == typeof(string) ||
-               type == typeof(Type) ||
-               type == typeof(decimal) ||
-               type == typeof(DateTime) ||
-               type == typeof(DateTimeOffset) ||
-               type == typeof(TimeSpan) ||
-               type == typeof(Guid) ||
-               type == typeof(Vector2) ||
-               type == typeof(Vector2I) ||
-               type == typeof(Vector3) ||
-               type == typeof(Vector3I) ||
-               type == typeof(Vector4) ||
-               type == typeof(Color) ||
-               type == typeof(StringName);
+        if (type.IsPrimitive ||
+            type.IsEnum ||
+            type == typeof(string) ||
+            type == typeof(Type) ||
+            type == typeof(decimal) ||
+            type == typeof(StringName))
+            return true;
+        if (!type.IsValueType)
+            return false;
+        if (AtomicTypeCache.TryGetValue(type, out bool isAtomic))
+            return isAtomic;
+        AtomicTypeCache[type] = false;
+        var fields = type.GetFields(Fields);
+        foreach (var fieldInfo in fields)
+        {
+            if (!IsAtomic(fieldInfo.FieldType))
+            {
+                MainFile.Logger.Info($"AtomicTypeCache added: {type.FullName}: false");
+                return false;
+            }
+        }
+        MainFile.Logger.Info($"AtomicTypeCache added: {type.FullName}: true");
+        AtomicTypeCache[type] = true;
+        return true;
     }
 
     private static bool IsIdentity(object value)
     {
-        return value is AbstractModel ||
+        return value is AbstractModel { IsMutable: false } ||
                value is Player ||
                value is Creature ||
                value is CombatState ||
@@ -408,6 +401,11 @@ internal sealed class ObjectGraphSnapshot
                // and ImpaledPower; cloning them split that identity on every restore.
                // Their mutable fields are restored by CombatSnapshot.PlayerState.
                value is ArrowSlot;
+    }
+
+    private static bool ShouldCaptureAsObjectGraph(object value)
+    {
+        return value is AbstractModel { IsMutable: true };
     }
 
     private static bool ShouldPreserveReference(object value)
@@ -484,7 +482,7 @@ internal sealed class ObjectGraphSnapshot
         object source,
         Type type,
         object? owner,
-        Dictionary<object, object> visited,
+        SnapshotContext context,
         out object? copy)
     {
         copy = null;
@@ -494,11 +492,11 @@ internal sealed class ObjectGraphSnapshot
         }
 
         copy = Activator.CreateInstance(type)!;
-        visited[source] = copy;
+        context.Visited[source] = copy;
         MethodInfo add = type.GetMethod("Add")!;
         foreach (object? item in (IEnumerable)source)
         {
-            add.Invoke(copy, new[] { Clone(item, owner, visited) });
+            add.Invoke(copy, new[] { Clone(item, owner, context) });
         }
 
         return true;

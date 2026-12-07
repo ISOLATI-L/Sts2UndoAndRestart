@@ -574,6 +574,10 @@ internal static class UndoRedoManager
                 MainFile.Logger.Info(
                     $"Snapshot capture took {timer.ElapsedMilliseconds} ms: {reason}");
             }
+#if DEBUG
+            MainFile.Logger.Info(
+                $"Snapshot capture took {timer.ElapsedTicks} ticks: {reason}");
+#endif
             TruncateTimelineAfterCursor();
 
             UndoCheckpoint checkpoint = UndoCheckpoint.ForSnapshot(snapshot);

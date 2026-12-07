@@ -13,34 +13,32 @@ internal sealed class RunHistorySnapshot
     private readonly List<List<MapPointHistoryEntry>> _mapPointHistory;
     private readonly HashSet<ModelId> _visitedEventIds;
 
-    private RunHistorySnapshot(RunState runState)
+    private RunHistorySnapshot(RunState runState, ObjectGraphSnapshot.SnapshotContext context)
     {
         _runState = runState;
         _actFloor = runState.ActFloor;
-        _visitedMapCoords =
-            (List<MapCoord>)ObjectGraphSnapshot.CloneValue(runState.VisitedMapCoords.ToList())!;
-        _mapPointHistory = CloneHistory(runState.MapPointHistory);
-        _visitedEventIds =
-            (HashSet<ModelId>)ObjectGraphSnapshot.CloneValue(runState.VisitedEventIds.ToHashSet())!;
+        _visitedMapCoords = context.CloneValue(runState.VisitedMapCoords.ToList())!;
+        _mapPointHistory = CloneHistory(runState.MapPointHistory, context);
+        _visitedEventIds = context.CloneValue(runState.VisitedEventIds.ToHashSet())!;
     }
 
-    public static RunHistorySnapshot Capture(RunState runState)
+    public static RunHistorySnapshot Capture(RunState runState, ObjectGraphSnapshot.SnapshotContext context)
     {
-        return new RunHistorySnapshot(runState);
+        return new RunHistorySnapshot(runState, context);
     }
 
-    public void Restore()
+    public void Restore(ObjectGraphSnapshot.SnapshotContext context)
     {
         _runState.ActFloor = _actFloor;
         ReplacePrivateList(
             "_visitedMapCoords",
-            (List<MapCoord>)ObjectGraphSnapshot.CloneValue(_visitedMapCoords)!);
+            context.CloneValue(_visitedMapCoords)!);
         ReplacePrivateList(
             "_mapPointHistory",
-            CloneHistory(_mapPointHistory));
+            CloneHistory(_mapPointHistory, context));
         ReplacePrivateSet(
             "_visitedEventIds",
-            (HashSet<ModelId>)ObjectGraphSnapshot.CloneValue(_visitedEventIds)!);
+            context.CloneValue(_visitedEventIds)!);
     }
 
     private void ReplacePrivateList<T>(string fieldName, IEnumerable<T> values)
@@ -67,7 +65,7 @@ internal sealed class RunHistorySnapshot
     }
 
     private static List<List<MapPointHistoryEntry>> CloneHistory(
-        IReadOnlyList<IReadOnlyList<MapPointHistoryEntry>> history)
+        IReadOnlyList<IReadOnlyList<MapPointHistoryEntry>> history, ObjectGraphSnapshot.SnapshotContext context)
     {
         List<List<MapPointHistoryEntry>> result = new(history.Count);
         for (int actIndex = 0; actIndex < history.Count; actIndex++)
@@ -77,8 +75,7 @@ internal sealed class RunHistorySnapshot
             if (actCopy.Count > 0 && actIndex == history.Count - 1)
             {
                 int currentIndex = actCopy.Count - 1;
-                actCopy[currentIndex] =
-                    (MapPointHistoryEntry)ObjectGraphSnapshot.CloneValue(actCopy[currentIndex])!;
+                actCopy[currentIndex] = context.CloneValue(actCopy[currentIndex])!;
             }
 
             result.Add(actCopy);
